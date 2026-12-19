@@ -6,8 +6,8 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY package.json ./
-RUN npm install --omit=dev
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
 
 COPY dbt/requirements.txt dbt/requirements.txt
 RUN python3 -m venv /opt/dbt-venv \

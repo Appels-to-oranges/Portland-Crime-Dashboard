@@ -1,0 +1,40 @@
+version: 2
+
+models:
+  - name: stg_weather_daily
+    columns:
+      - name: obs_date
+        data_tests: [not_null, unique]
+
+  - name: stg_zcta_geometry
+    columns:
+      - name: zcta
+        data_tests: [not_null, unique]
+
+  - name: int_offense_by_hour
+    columns:
+      - name: occur_hour
+        data_tests: [not_null]
+      - name: month_start
+        data_tests: [not_null]
+
+  - name: int_weather_monthly_portland
+    columns:
+      - name: month_start
+        data_tests: [not_null, unique]
+
+  - name: mart_offense_monthly_neighborhood
+    columns:
+      - name: report_month_year
+        data_tests: [not_null]
+      - name: offense_count
+        data_tests: [not_null]
+
+  - name: mart_offense_monthly_zcta
+    columns:
+      - name: month_start
+        data_tests: [not_null]
+      - name: zcta
+        data_tests: [not_null]
+      - name: offense_count
+        data_tests: [not_null]
