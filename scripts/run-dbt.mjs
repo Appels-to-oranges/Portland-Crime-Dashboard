@@ -26,7 +26,7 @@ function run(cmd, args, extraEnv) {
 async function main() {
   writeDbtProfiles();
   const args = [
-    "run",
+    "build", // run + test, so a failed test stops the models that depend on it
     "--project-dir",
     dbtDir,
     "--profiles-dir",
@@ -35,7 +35,8 @@ async function main() {
   ];
   try {
     await run("dbt", args);
-  } catch {
+  } catch (err) {
+    if (err.code !== "ENOENT") throw err;
     await run("dbt.cmd", args);
   }
 }

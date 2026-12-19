@@ -11,7 +11,8 @@ with parsed as (
     case
       when nullif(trim(occur_time), '') ~ '^\d{1,2}:\d{2}$'
         then split_part(trim(occur_time), ':', 1)::int
-      when nullif(trim(occur_time), '') ~ '^\d{3,4}$'
+      -- HHMM without leading zeros: 0 = 00:00, 30 = 00:30, 930 = 09:30
+      when nullif(trim(occur_time), '') ~ '^\d{1,4}$'
         then left(lpad(trim(occur_time), 4, '0'), 2)::int
     end as occur_hour
   from {{ ref("stg_portland_offenses") }}

@@ -61,6 +61,22 @@ function parseZctaFilters(query) {
   return { clause: "AND " + where.join(" AND "), params };
 }
 
+// month_total_precip_mm is one citywide value repeated on every mart row for a month,
+// so monthly queries below must take max(), never sum().
+
+// Months in the selected range. Ignores neighborhood/category, so a month with no
+// matching offenses still counts when offense rates are annualized.
+async function countMonths(query) {
+  const { clause, params } = parseZctaFilters({ start: query.start, end: query.end });
+  const { rows } = await pool.query(
+    `SELECT count(DISTINCT month_start)::int AS months
+     FROM marts.mart_offense_monthly_zcta
+     WHERE month_start IS NOT NULL ${clause}`,
+    params,
+  );
+  return rows[0].months;
+}
+
 // Distinct filter values + date range
 app.get("/api/filters", async (_req, res) => {
   try {
@@ -170,7 +186,7 @@ app.get("/api/weather-crime", async (req, res) => {
       `SELECT month_start::text AS month,
               sum(offense_count)::int AS total,
               round(avg(month_avg_high_temp_c)::numeric, 1) AS avg_high_c,
-              round(sum(month_total_precip_mm)::numeric / nullif(count(DISTINCT zcta), 0), 1) AS avg_precip_mm
+              round(max(month_total_precip_mm)::numeric, 1) AS avg_precip_mm
        FROM marts.mart_offense_monthly_zcta
        WHERE month_start IS NOT NULL ${clause}
        GROUP BY month_start ORDER BY month_start`,
@@ -187,6 +203,7 @@ app.get("/api/weather-crime", async (req, res) => {
 app.get("/api/demographics", async (req, res) => {
   const { clause, params } = parseZctaFilters(req.query);
   try {
+    const months = await countMonths(req.query);
     const { rows } = await pool.query(
       `WITH zcta_stats AS (
          SELECT zcta,
@@ -211,7 +228,7 @@ app.get("/api/demographics", async (req, res) => {
        ORDER BY s.total_offenses DESC`,
       params,
     );
-    res.json(rows);
+    res.json(rows.map((r) => ({ ...r, months })));
   } catch (e) {
     console.error(e);
     res.status(503).json({ error: "database_unavailable" });
@@ -257,7 +274,7 @@ app.get("/api/seasonality", async (req, res) => {
                 extract(month FROM month_start)::int AS month_num,
                 sum(offense_count)::int AS total,
                 avg(month_avg_high_temp_c) AS avg_high_c,
-                sum(month_total_precip_mm) / nullif(count(DISTINCT zcta), 0) AS avg_precip_mm
+                max(month_total_precip_mm) AS avg_precip_mm
          FROM marts.mart_offense_monthly_zcta
          WHERE month_start IS NOT NULL ${clause}
          GROUP BY month_start
@@ -288,7 +305,7 @@ app.get("/api/correlation", async (req, res) => {
         `SELECT month_start::text AS month,
                 sum(offense_count)::int AS total,
                 round(avg(month_avg_high_temp_c)::numeric, 1) AS avg_high_c,
-                round(sum(month_total_precip_mm)::numeric / nullif(count(DISTINCT zcta), 0), 1) AS avg_precip_mm
+                round(max(month_total_precip_mm)::numeric, 1) AS avg_precip_mm
          FROM marts.mart_offense_monthly_zcta
          WHERE month_start IS NOT NULL AND month_avg_high_temp_c IS NOT NULL ${clause}
          GROUP BY month_start ORDER BY month_start`,
@@ -299,7 +316,7 @@ app.get("/api/correlation", async (req, res) => {
            SELECT month_start,
                   sum(offense_count)::float AS total,
                   avg(month_avg_high_temp_c)::float AS avg_high_c,
-                  sum(month_total_precip_mm)::float / nullif(count(DISTINCT zcta), 0) AS avg_precip_mm
+                  max(month_total_precip_mm)::float AS avg_precip_mm
            FROM marts.mart_offense_monthly_zcta
            WHERE month_start IS NOT NULL AND month_avg_high_temp_c IS NOT NULL ${clause}
            GROUP BY month_start
@@ -325,6 +342,7 @@ app.get("/api/correlation", async (req, res) => {
 app.get("/api/geo", async (req, res) => {
   const { clause, params } = parseZctaFilters(req.query);
   try {
+    const months = await countMonths(req.query);
     const { rows } = await pool.query(
       `WITH stats AS (
          SELECT zcta,
@@ -362,7 +380,13 @@ app.get("/api/geo", async (req, res) => {
        LEFT JOIN zcta_neigh n ON g.zcta = n.zcta AND n.rn = 1`,
       params,
     );
-    res.json(rows[0]?.geojson ?? { type: "FeatureCollection", features: [] });
+    const geojson = rows[0]?.geojson ?? { type: "FeatureCollection", features: [] };
+    for (const { properties: p } of geojson.features) {
+      p.annual_rate = p.population > 0 && months > 0
+        ? Math.round((p.total * 1000 * 12 * 10) / (p.population * months)) / 10
+        : 0;
+    }
+    res.json(geojson);
   } catch (e) {
     console.error(e);
     res.status(503).json({ error: "database_unavailable" });
@@ -377,7 +401,7 @@ app.get("/api/precip-analysis", async (req, res) => {
       pool.query(
         `SELECT month_start::text AS month,
                 sum(offense_count)::int AS total,
-                round(sum(month_total_precip_mm)::numeric / nullif(count(DISTINCT zcta), 0), 1) AS precip_mm
+                round(max(month_total_precip_mm)::numeric, 1) AS precip_mm
          FROM marts.mart_offense_monthly_zcta
          WHERE month_start IS NOT NULL AND month_total_precip_mm IS NOT NULL ${clause}
          GROUP BY month_start ORDER BY month_start`,
@@ -387,7 +411,7 @@ app.get("/api/precip-analysis", async (req, res) => {
         `WITH monthly AS (
            SELECT month_start,
                   sum(offense_count)::int AS total,
-                  sum(month_total_precip_mm)::float / nullif(count(DISTINCT zcta), 0) AS precip_mm
+                  max(month_total_precip_mm)::float AS precip_mm
            FROM marts.mart_offense_monthly_zcta
            WHERE month_start IS NOT NULL AND month_total_precip_mm IS NOT NULL ${clause}
            GROUP BY month_start
@@ -417,7 +441,7 @@ app.get("/api/precip-analysis", async (req, res) => {
         `WITH monthly AS (
            SELECT month_start,
                   sum(offense_count)::float AS total,
-                  sum(month_total_precip_mm)::float / nullif(count(DISTINCT zcta), 0) AS precip_mm
+                  max(month_total_precip_mm)::float AS precip_mm
            FROM marts.mart_offense_monthly_zcta
            WHERE month_start IS NOT NULL AND month_total_precip_mm IS NOT NULL ${clause}
            GROUP BY month_start
@@ -447,7 +471,7 @@ app.get("/api/precip-by-category", async (req, res) => {
          SELECT month_start,
                 offense_category AS category,
                 sum(offense_count)::float AS total,
-                sum(month_total_precip_mm)::float / nullif(count(DISTINCT zcta), 0) AS precip_mm
+                max(month_total_precip_mm)::float AS precip_mm
          FROM marts.mart_offense_monthly_zcta
          WHERE month_start IS NOT NULL
            AND month_total_precip_mm IS NOT NULL

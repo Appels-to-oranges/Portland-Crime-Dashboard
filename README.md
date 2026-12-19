@@ -10,13 +10,13 @@ Live at [pdxblockbrief.com](https://pdxblockbrief.com)
 - **Database:** PostgreSQL + PostGIS
 - **Transform:** dbt (staging → intermediate → marts)
 - **Ingest:** Census Bureau APIs, ZCTA shapefiles, ACS 5-year, Open-Meteo archive
-- **Frontend:** Chart.js, Leaflet + CARTO basemaps
+- **Frontend:** Chart.js, Leaflet + OpenStreetMap tiles
 
 ## Data Flow
 
 1. `npm run ingest` — Downloads PPB offense CSVs, bulk loads into `raw.offenses` via `COPY`
 2. `npm run ingest:reference` — Pulls Census ZCTA polygons, demographics (ACS), and daily weather; loads into `raw.*` tables
-3. `npm run dbt` — Runs dbt: staging views → intermediate spatial joins (point-in-polygon) → mart tables with monthly aggregates
+3. `npm run dbt` — Runs `dbt build`: staging views → intermediate spatial joins (point-in-polygon) → mart tables with monthly aggregates, with data tests at each layer
 4. `npm run start` — Express serves the dashboard and JSON APIs
 
 Or run the full pipeline: `npm run pipeline`

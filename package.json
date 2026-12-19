@@ -14,7 +14,7 @@
     "pipeline": "node scripts/run-pipeline.mjs"
   },
   "dependencies": {
-    "adm-zip": "^0.5.17",
+    "adm-zip": "^0.6.1",
     "express": "^4.21.2",
     "pg": "^8.13.1",
     "pg-connection-string": "^2.7.0",

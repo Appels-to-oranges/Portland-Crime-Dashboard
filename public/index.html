@@ -85,6 +85,10 @@
         .filters { padding: 0.75rem 1rem; }
         header { padding: 1.25rem 1rem 0.75rem; }
       }
+      .base-tiles { filter: grayscale(1); }
+      @media (prefers-color-scheme: dark) {
+        .base-tiles { filter: grayscale(1) invert(1) brightness(0.9) contrast(0.9); }
+      }
     </style>
   </head>
   <body>
@@ -142,7 +146,7 @@
 
         <div class="section-label">Geography</div>
         <div class="chart-card full" style="min-height:32rem">
-          <h2>Crime by ZCTA &mdash; Choropleth (offenses per 1,000 pop)</h2>
+          <h2>Crime by ZCTA &mdash; Choropleth (offenses per 1,000 pop this month)</h2>
           <div class="chart-wrap"><div id="map"></div></div>
         </div>
       </div>
@@ -157,7 +161,7 @@
 
         <div class="section-label">Geography</div>
         <div class="chart-card full" style="min-height:32rem">
-          <h2>All-Time Crime by ZCTA &mdash; Choropleth (offenses per 1,000 pop)</h2>
+          <h2>Crime by ZCTA &mdash; Choropleth (average offenses per 1,000 pop per year)</h2>
           <div class="chart-wrap"><div id="map-historical"></div></div>
         </div>
 
@@ -179,7 +183,7 @@
       Data: <a href="https://www.portland.gov/police/open-data" style="color:var(--accent)">Portland Police Bureau</a> &middot;
       <a href="https://www.census.gov/programs-surveys/acs" style="color:var(--accent)">U.S. Census ACS</a> &middot;
       <a href="https://open-meteo.com/" style="color:var(--accent)">Open-Meteo</a> &middot;
-      <a href="https://github.com/paysoncarpenter/PDX_BLOCK_BRIEF" style="color:var(--accent)">GitHub</a>
+      <a href="https://github.com/Appels-to-oranges/Portland-Crime-Dashboard" style="color:var(--accent)">GitHub</a>
     </footer>
 
     <script>
@@ -295,13 +299,27 @@
         return breaks;
       }
 
+      // Outlying ZIPs with a handful of Portland offenses would otherwise drag most
+      // color breaks toward zero, so only ZIPs with a real share of offenses set the scale.
+      function mapBreaks(features, rateKey) {
+        const rated = features.map((f) => f.properties).filter((p) => p[rateKey] > 0);
+        const total = rated.reduce((sum, p) => sum + p.total, 0);
+        const major = rated.filter((p) => p.total >= total * 0.002);
+        const rates = (major.length >= 5 ? major : rated).map((p) => p[rateKey]);
+        return rates.length >= 5 ? quantileBreaks(rates, MAP_COLORS.length) : [1, 10, 50, 200];
+      }
+
+      function addBaseTiles(map) {
+        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+          className: "base-tiles", maxZoom: 17,
+        }).addTo(map);
+      }
+
       function initMap() {
         if (leafletMap) return;
         leafletMap = L.map("map", { zoomControl: true }).setView([45.52, -122.68], 11);
-        L.tileLayer("https://{s}.basemaps.cartocdn.com/" + (isDark() ? "dark_all" : "light_all") + "/{z}/{x}/{y}{r}.png", {
-          attribution: '&copy; <a href="https://carto.com/">CARTO</a>',
-          subdomains: "abcd", maxZoom: 17,
-        }).addTo(leafletMap);
+        addBaseTiles(leafletMap);
       }
 
       function renderMap(geojson) {
@@ -309,8 +327,7 @@
         if (geoLayer) leafletMap.removeLayer(geoLayer);
         if (mapLegend) leafletMap.removeControl(mapLegend);
 
-        const rates = geojson.features.map((f) => f.properties.rate).filter((r) => r > 0);
-        const breaks = rates.length >= 5 ? quantileBreaks(rates, MAP_COLORS.length) : [1, 10, 50, 200];
+        const breaks = mapBreaks(geojson.features, "rate");
 
         function rateColor(rate) {
           if (rate <= 0) return MAP_ZERO;
@@ -430,6 +447,8 @@
         return denom === 0 ? NaN : (n * sXY - sX * sY) / denom;
       }
 
+      const annualRate = (offenses, pop, months) => (offenses / pop) * 1000 * (12 / months);
+
       function renderDemographics(data) {
         const c = themeColors();
         const all = data.filter((d) => d.population >= 1000 && d.poverty_rate_pct != null);
@@ -447,7 +466,7 @@
         });
         const sorted = Object.values(byNeigh)
           .filter((d) => d.pop > 0)
-          .map((d) => ({ neighborhood: d.neighborhood, rate: parseFloat(((d.offenses / d.pop) * 1000).toFixed(1)), poverty: parseFloat((d.povertySum / d.pop).toFixed(1)), income: Math.round(d.incomeSum / d.pop), pop: d.pop, offenses: d.offenses }))
+          .map((d) => ({ neighborhood: d.neighborhood, rate: parseFloat((annualRate(d.offenses, d.pop, data[0].months)).toFixed(1)), poverty: parseFloat((d.povertySum / d.pop).toFixed(1)), income: Math.round(d.incomeSum / d.pop), pop: d.pop, offenses: d.offenses }))
           .sort((a, b) => b.rate - a.rate)
           .slice(0, 15);
 
@@ -455,7 +474,7 @@
         const rates = sorted.map((d) => d.rate);
         const rVal = pearsonR(
           Object.values(byNeigh).filter((d) => d.pop > 0).map((d) => d.povertySum / d.pop),
-          Object.values(byNeigh).filter((d) => d.pop > 0).map((d) => (d.offenses / d.pop) * 1000)
+          Object.values(byNeigh).filter((d) => d.pop > 0).map((d) => annualRate(d.offenses, d.pop, data[0].months))
         );
         $("demo-bar-title").innerHTML = `Offense Rate by Neighborhood <span style="font-size:0.7rem;font-weight:400;color:var(--muted)">colored by poverty &middot; r = ${isNaN(rVal) ? "N/A" : rVal.toFixed(3)}</span>`;
 
@@ -470,10 +489,10 @@
         if (charts.demographics) { charts.demographics.data.labels = labels; charts.demographics.data.datasets[0].data = rates; charts.demographics.data.datasets[0].backgroundColor = colors; charts.demographics.update(); return; }
         charts.demographics = new Chart($("chart-demographics"), {
           type: "bar",
-          data: { labels, datasets: [{ label: "Offenses / 1k pop", data: rates, backgroundColor: colors, borderRadius: 4 }] },
+          data: { labels, datasets: [{ label: "Offenses / 1k pop / yr", data: rates, backgroundColor: colors, borderRadius: 4 }] },
           options: {
             indexAxis: "y",
-            scales: { x: { beginAtZero: true, title: { display: true, text: "Offenses per 1,000 pop" } }, y: { grid: { display: false }, ticks: { autoSkip: false } } },
+            scales: { x: { beginAtZero: true, title: { display: true, text: "Offenses per 1,000 pop per year" } }, y: { grid: { display: false }, ticks: { autoSkip: false } } },
             plugins: { legend: { display: false }, tooltip: { callbacks: { afterLabel(ctx) { const d = sorted[ctx.dataIndex]; return [`Poverty: ${d.poverty}%`, `Income: $${d.income.toLocaleString()}`, `Pop: ${d.pop.toLocaleString()}`]; } } } },
           },
         });
@@ -493,7 +512,7 @@
         });
         const pts = Object.values(byNeigh)
           .filter((d) => d.pop > 0)
-          .map((d) => ({ x: Math.round(d.incomeSum / d.pop), y: parseFloat(((d.offenses / d.pop) * 1000).toFixed(1)), neighborhood: d.neighborhood, pop: d.pop, poverty: parseFloat((d.povertySum / d.pop).toFixed(1)) }));
+          .map((d) => ({ x: Math.round(d.incomeSum / d.pop), y: parseFloat((annualRate(d.offenses, d.pop, data[0].months)).toFixed(1)), neighborhood: d.neighborhood, pop: d.pop, poverty: parseFloat((d.povertySum / d.pop).toFixed(1)) }));
         const rVal = pearsonR(pts.map((p) => p.x), pts.map((p) => p.y));
         $("demo-income-title").innerHTML = `Median Income vs. Offense Rate <span style="font-size:0.7rem;font-weight:400;color:var(--muted)">r = ${isNaN(rVal) ? "N/A" : rVal.toFixed(3)}</span>`;
 
@@ -504,9 +523,9 @@
           options: {
             scales: {
               x: { title: { display: true, text: "Median Household Income ($)" }, ticks: { callback(v) { return "$" + (v / 1000).toFixed(0) + "k"; } } },
-              y: { title: { display: true, text: "Offenses per 1,000 pop" }, beginAtZero: true },
+              y: { title: { display: true, text: "Offenses per 1,000 pop per year" }, beginAtZero: true },
             },
-            plugins: { legend: { display: false }, tooltip: { callbacks: { label(ctx) { const d = ctx.raw; return [`${d.neighborhood}`, `Income: $${d.x.toLocaleString()}`, `Rate: ${d.y}/1k`, `Pop: ${d.pop.toLocaleString()}`]; } } } },
+            plugins: { legend: { display: false }, tooltip: { callbacks: { label(ctx) { const d = ctx.raw; return [`${d.neighborhood}`, `Income: $${d.x.toLocaleString()}`, `Rate: ${d.y}/1k per year`, `Pop: ${d.pop.toLocaleString()}`]; } } } },
           },
         });
       }
@@ -532,10 +551,7 @@
       function initHistMap() {
         if (histMap) return;
         histMap = L.map("map-historical", { zoomControl: true }).setView([45.52, -122.68], 11);
-        L.tileLayer("https://{s}.basemaps.cartocdn.com/" + (isDark() ? "dark_all" : "light_all") + "/{z}/{x}/{y}{r}.png", {
-          attribution: '&copy; <a href="https://carto.com/">CARTO</a>',
-          subdomains: "abcd", maxZoom: 17,
-        }).addTo(histMap);
+        addBaseTiles(histMap);
       }
 
       function renderHistoricalMap(geojson) {
@@ -543,8 +559,7 @@
         if (histGeoLayer) histMap.removeLayer(histGeoLayer);
         if (histMapLegend) histMap.removeControl(histMapLegend);
 
-        const rates = geojson.features.map((f) => f.properties.rate).filter((r) => r > 0);
-        const breaks = rates.length >= 5 ? quantileBreaks(rates, MAP_COLORS.length) : [1, 10, 50, 200];
+        const breaks = mapBreaks(geojson.features, "annual_rate");
 
         function rateColor(rate) {
           if (rate <= 0) return MAP_ZERO;
@@ -554,12 +569,12 @@
 
         histGeoLayer = L.geoJSON(geojson, {
           style(feature) {
-            return { fillColor: rateColor(feature.properties.rate), weight: 1, color: isDark() ? "#555" : "#999", fillOpacity: 0.75 };
+            return { fillColor: rateColor(feature.properties.annual_rate), weight: 1, color: isDark() ? "#555" : "#999", fillOpacity: 0.75 };
           },
           onEachFeature(feature, layer) {
             const p = feature.properties;
             layer.bindTooltip(
-              `<strong>${p.neighborhood || "ZCTA " + p.zcta}</strong><br>Offenses: ${p.total.toLocaleString()}<br>Pop: ${p.population.toLocaleString()}<br>Rate: ${p.rate}/1k`,
+              `<strong>${p.neighborhood || "ZCTA " + p.zcta}</strong><br>Offenses: ${p.total.toLocaleString()}<br>Pop: ${p.population.toLocaleString()}<br>Rate: ${p.annual_rate}/1k per year`,
               { sticky: true }
             );
           },
@@ -569,7 +584,7 @@
         histMapLegend.onAdd = function () {
           const div = L.DomUtil.create("div", "map-legend");
           const fmt = (v) => v < 10 ? v.toFixed(1) : Math.round(v);
-          div.innerHTML = "<strong>Per 1k pop</strong>";
+          div.innerHTML = "<strong>Per 1k pop / yr</strong>";
           div.innerHTML += `<div class="lg-row"><span class="lg-swatch" style="background:${MAP_ZERO}"></span>0</div>`;
           let prev = 0;
           for (let i = 0; i < breaks.length; i++) {
